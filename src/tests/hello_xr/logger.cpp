@@ -50,7 +50,8 @@ void Write(Level severity, const std::string& msg) {
     std::lock_guard<std::mutex> lock(g_logLock);  // Ensure output is serialized
     ((severity == Level::Error) ? std::clog : std::cout) << out.str();
 #if defined(_WIN32)
-    OutputDebugStringA(out.str().c_str());
+    // OutputDebugStringA(out.str().c_str());
+    std::cout << out.str();
 #endif
 #if defined(ANDROID)
     if (severity == Level::Error)

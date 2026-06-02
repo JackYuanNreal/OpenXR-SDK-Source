@@ -663,6 +663,11 @@ struct OpenXrProgram : IOpenXrProgram {
             CHECK_XRCMD(xrEnumerateSwapchainFormats(m_session, (uint32_t)swapchainFormats.size(), &swapchainFormatCount,
                                                     swapchainFormats.data()));
             CHECK(swapchainFormatCount == swapchainFormats.size());
+            Log::Write(Log::Level::Info, Fmt("Runtime supports %d swapchain formats", swapchainFormatCount));
+            for (int64_t format : swapchainFormats) {
+                Log::Write(Log::Level::Info, Fmt("  Swapchain Format: %d", format));
+            }
+
             m_colorSwapchainFormat = m_graphicsPlugin->SelectColorSwapchainFormat(true, swapchainFormats);
             m_depthSwapchainFormat = m_graphicsPlugin->SelectDepthSwapchainFormat(false, swapchainFormats);
 

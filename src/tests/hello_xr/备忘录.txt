@@ -2,10 +2,10 @@ build构建：
   mkdir build\win64
   cd build\win64
   cmake -G "Visual Studio 17" -A x64 ..\..
-  cmake --build . --config RelWithDebInfo --parallel
+  cmake --build . --config Debug --parallel
 
 运行HelloXR：
-  cd build\win64\src\tests\hello_xr\RelWithDebInfo
+  cd build\win64\src\tests\hello_xr\Debug
   .\hello_xr.exe -g D3D11 --log-level=verbose >log1.txt
 
 开启OpenXR调试日志：
@@ -24,3 +24,4 @@ log文件编码问题：
     .\hello_xr.exe -g D3D11 > log1.txt
   或者启动pwsh 7.x，默认输出编码就是 UTF-8：
     pwsh -Command ".\hello_xr.exe -g D3D11 > log1.txt"
+  
