@@ -298,9 +298,12 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
         ComPtr<ID3D11DepthStencilView> depthStencilView =
             CreateDepthStencilView(*swapchainData, imageIndex, layerView.subImage.imageArrayIndex);
 
-        // Clear swapchain and depth buffer. NOTE: This will clear the entire render target view, not just the specified view.
-        m_deviceContext->ClearRenderTargetView(renderTargetView.Get(), static_cast<const FLOAT*>(m_clearColor.data()));
-        m_deviceContext->ClearDepthStencilView(depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        const bool clearRenderTarget = layerView.subImage.imageRect.offset.x == 0;
+        if (clearRenderTarget) {
+            // Clear swapchain and depth buffer only for the first packed stereo eye.
+            m_deviceContext->ClearRenderTargetView(renderTargetView.Get(), static_cast<const FLOAT*>(m_clearColor.data()));
+            m_deviceContext->ClearDepthStencilView(depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        }
 
         ID3D11RenderTargetView* renderTargets[] = {renderTargetView.Get()};
         m_deviceContext->OMSetRenderTargets((UINT)ArraySize(renderTargets), renderTargets, depthStencilView.Get());
@@ -342,6 +345,8 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
     }
 
     uint32_t GetSupportedSwapchainSampleCount(const XrViewConfigurationView&) override { return 1; }
+
+    bool UsePackedStereoSwapchain() const override { return true; }
 
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 

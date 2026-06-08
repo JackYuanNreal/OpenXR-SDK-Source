@@ -11,9 +11,11 @@
 #include "swapchain_image_data.h"
 #include "openxr_program.h"
 #include <common/xr_linear.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <set>
+#include <limits>
 
 namespace {
 
@@ -30,6 +32,13 @@ const int COUNT = 2;
 inline std::string GetXrVersionString(XrVersion ver) {
     return Fmt("%d.%d.%d", XR_VERSION_MAJOR(ver), XR_VERSION_MINOR(ver), XR_VERSION_PATCH(ver));
 }
+
+struct SwapchainViewData {
+    uint32_t colorSwapchainIndex{0};
+    uint32_t depthSwapchainIndex{0};
+    XrRect2Di colorImageRect{{0, 0}, {0, 0}};
+    XrRect2Di depthImageRect{{0, 0}, {0, 0}};
+};
 
 namespace Math {
 namespace Pose {
@@ -101,6 +110,9 @@ struct OpenXrProgram : IOpenXrProgram {
         }
 
         for (Swapchain swapchain : m_swapchains) {
+            xrDestroySwapchain(swapchain.handle);
+        }
+        for (Swapchain swapchain : m_depthSwapchains) {
             xrDestroySwapchain(swapchain.handle);
         }
 
@@ -696,29 +708,42 @@ struct OpenXrProgram : IOpenXrProgram {
                 Log::Write(Log::Level::Verbose, Fmt("Swapchain Formats: %s", swapchainFormatsString.c_str()));
             }
 
-            // Create a swapchain for each view.
-            for (uint32_t i = 0; i < viewCount; i++) {
-                const XrViewConfigurationView& vp = m_configViews[i];
-                Log::Write(Log::Level::Info,
-                           Fmt("Creating color %s swapchain for view %d with dimensions Width=%d Height=%d SampleCount=%d",
-                               m_depthSwapchainFormat == -1 ? "" : "and depth", i, vp.recommendedImageRectWidth,
-                               vp.recommendedImageRectHeight, vp.recommendedSwapchainSampleCount));
+            const bool usePackedStereoSwapchain = viewCount == 2 && m_graphicsPlugin->UsePackedStereoSwapchain();
+            m_swapchainViews.clear();
+            m_swapchainViews.resize(viewCount);
 
-                // Create the swapchain.
+            if (usePackedStereoSwapchain) {
+                const XrViewConfigurationView& leftView = m_configViews[0];
+                const XrViewConfigurationView& rightView = m_configViews[1];
+                const uint32_t leftWidth = leftView.recommendedImageRectWidth;
+                const uint32_t rightWidth = rightView.recommendedImageRectWidth;
+                const uint32_t packedWidth = leftWidth + rightWidth;
+                const uint32_t packedHeight = std::max(leftView.recommendedImageRectHeight, rightView.recommendedImageRectHeight);
+                const uint32_t packedSampleCount = std::min(m_graphicsPlugin->GetSupportedSwapchainSampleCount(leftView),
+                                                            m_graphicsPlugin->GetSupportedSwapchainSampleCount(rightView));
+
+                // CHECK_MSG(packedWidth <= systemProperties.graphicsProperties.maxSwapchainImageWidth,
+                //           "Packed stereo swapchain width exceeds runtime maximum");
+                // CHECK_MSG(packedHeight <= systemProperties.graphicsProperties.maxSwapchainImageHeight,
+                //           "Packed stereo swapchain height exceeds runtime maximum");
+
+                Log::Write(Log::Level::Info,
+                           Fmt("Creating D3D11 SBS packed stereo color %s swapchain with dimensions Width=%d Height=%d SampleCount=%d",
+                               m_depthSwapchainFormat == -1 ? "" : "and depth", packedWidth, packedHeight, packedSampleCount));
+
                 XrSwapchainCreateInfo swapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
                 swapchainCreateInfo.arraySize = 1;
                 swapchainCreateInfo.format = m_colorSwapchainFormat;
-                swapchainCreateInfo.width = vp.recommendedImageRectWidth;
-                swapchainCreateInfo.height = vp.recommendedImageRectHeight;
+                swapchainCreateInfo.width = packedWidth;
+                swapchainCreateInfo.height = packedHeight;
                 swapchainCreateInfo.mipCount = 1;
                 swapchainCreateInfo.faceCount = 1;
-                swapchainCreateInfo.sampleCount = m_graphicsPlugin->GetSupportedSwapchainSampleCount(vp);
+                swapchainCreateInfo.sampleCount = packedSampleCount;
                 swapchainCreateInfo.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-                Swapchain swapchain;
+                Swapchain swapchain{};
                 swapchain.width = swapchainCreateInfo.width;
                 swapchain.height = swapchainCreateInfo.height;
                 CHECK_XRCMD(xrCreateSwapchain(m_session, &swapchainCreateInfo, &swapchain.handle));
-
                 m_swapchains.push_back(swapchain);
 
                 uint32_t imageCount;
@@ -728,24 +753,22 @@ struct OpenXrProgram : IOpenXrProgram {
                     XrSwapchainCreateInfo depthSwapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
                     depthSwapchainCreateInfo.arraySize = 1;
                     depthSwapchainCreateInfo.format = m_depthSwapchainFormat;
-                    depthSwapchainCreateInfo.width = vp.recommendedImageRectWidth;
-                    depthSwapchainCreateInfo.height = vp.recommendedImageRectHeight;
+                    depthSwapchainCreateInfo.width = packedWidth;
+                    depthSwapchainCreateInfo.height = packedHeight;
                     depthSwapchainCreateInfo.mipCount = 1;
                     depthSwapchainCreateInfo.faceCount = 1;
-                    depthSwapchainCreateInfo.sampleCount = m_graphicsPlugin->GetSupportedSwapchainSampleCount(vp);
+                    depthSwapchainCreateInfo.sampleCount = packedSampleCount;
                     depthSwapchainCreateInfo.usageFlags =
                         XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-                    Swapchain depthSwapchain;
+                    Swapchain depthSwapchain{};
                     depthSwapchain.width = depthSwapchainCreateInfo.width;
                     depthSwapchain.height = depthSwapchainCreateInfo.height;
                     CHECK_XRCMD(xrCreateSwapchain(m_session, &depthSwapchainCreateInfo, &depthSwapchain.handle));
-
                     m_depthSwapchains.push_back(depthSwapchain);
 
                     uint32_t depthImageCount;
-                    CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, 0, &depthImageCount, nullptr));
+                    CHECK_XRCMD(xrEnumerateSwapchainImages(depthSwapchain.handle, 0, &depthImageCount, nullptr));
 
-                    // TODO: support this
                     if (depthImageCount != imageCount) {
                         THROW("This runtime has different color and depth swapchain lengths");
                     }
@@ -754,18 +777,106 @@ struct OpenXrProgram : IOpenXrProgram {
                         imageCount, swapchainCreateInfo, depthSwapchain.handle, depthSwapchainCreateInfo);
                     CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, imageCount, &imageCount,
                                                            swapchainImages->GetColorImageArray()));
-
                     CHECK_XRCMD(xrEnumerateSwapchainImages(depthSwapchain.handle, depthImageCount, &depthImageCount,
                                                            swapchainImages->GetDepthImageArray()));
-
                     m_swapchainImages.insert(std::make_pair(swapchain.handle, std::move(swapchainImages)));
                 } else {
                     ISwapchainImageData* swapchainImages =
                         m_graphicsPlugin->AllocateSwapchainImageData(imageCount, swapchainCreateInfo);
                     CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, imageCount, &imageCount,
                                                            swapchainImages->GetColorImageArray()));
-
                     m_swapchainImages.insert(std::make_pair(swapchain.handle, std::move(swapchainImages)));
+                }
+
+                m_swapchainViews[0].colorSwapchainIndex = 0;
+                m_swapchainViews[0].depthSwapchainIndex = 0;
+                m_swapchainViews[0].colorImageRect.offset = {0, 0};
+                m_swapchainViews[0].colorImageRect.extent = {(int32_t)leftWidth, (int32_t)leftView.recommendedImageRectHeight};
+                m_swapchainViews[0].depthImageRect = m_swapchainViews[0].colorImageRect;
+
+                m_swapchainViews[1].colorSwapchainIndex = 0;
+                m_swapchainViews[1].depthSwapchainIndex = 0;
+                m_swapchainViews[1].colorImageRect.offset = {(int32_t)leftWidth, 0};
+                m_swapchainViews[1].colorImageRect.extent = {(int32_t)rightWidth, (int32_t)rightView.recommendedImageRectHeight};
+                m_swapchainViews[1].depthImageRect = m_swapchainViews[1].colorImageRect;
+            } else {
+                // Create a swapchain for each view.
+                for (uint32_t i = 0; i < viewCount; i++) {
+                    const XrViewConfigurationView& vp = m_configViews[i];
+                    Log::Write(Log::Level::Info,
+                               Fmt("Creating color %s swapchain for view %d with dimensions Width=%d Height=%d SampleCount=%d",
+                                   m_depthSwapchainFormat == -1 ? "" : "and depth", i, vp.recommendedImageRectWidth,
+                                   vp.recommendedImageRectHeight, vp.recommendedSwapchainSampleCount));
+
+                    // Create the swapchain.
+                    XrSwapchainCreateInfo swapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+                    swapchainCreateInfo.arraySize = 1;
+                    swapchainCreateInfo.format = m_colorSwapchainFormat;
+                    swapchainCreateInfo.width = vp.recommendedImageRectWidth;
+                    swapchainCreateInfo.height = vp.recommendedImageRectHeight;
+                    swapchainCreateInfo.mipCount = 1;
+                    swapchainCreateInfo.faceCount = 1;
+                    swapchainCreateInfo.sampleCount = m_graphicsPlugin->GetSupportedSwapchainSampleCount(vp);
+                    swapchainCreateInfo.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+                    Swapchain swapchain{};
+                    swapchain.width = swapchainCreateInfo.width;
+                    swapchain.height = swapchainCreateInfo.height;
+                    CHECK_XRCMD(xrCreateSwapchain(m_session, &swapchainCreateInfo, &swapchain.handle));
+
+                    m_swapchains.push_back(swapchain);
+
+                    m_swapchainViews[i].colorSwapchainIndex = i;
+                    m_swapchainViews[i].depthSwapchainIndex = i;
+                    m_swapchainViews[i].colorImageRect.offset = {0, 0};
+                    m_swapchainViews[i].colorImageRect.extent = {swapchain.width, swapchain.height};
+                    m_swapchainViews[i].depthImageRect = m_swapchainViews[i].colorImageRect;
+
+                    uint32_t imageCount;
+                    CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, 0, &imageCount, nullptr));
+
+                    if (m_depthSwapchainFormat != -1) {
+                        XrSwapchainCreateInfo depthSwapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+                        depthSwapchainCreateInfo.arraySize = 1;
+                        depthSwapchainCreateInfo.format = m_depthSwapchainFormat;
+                        depthSwapchainCreateInfo.width = vp.recommendedImageRectWidth;
+                        depthSwapchainCreateInfo.height = vp.recommendedImageRectHeight;
+                        depthSwapchainCreateInfo.mipCount = 1;
+                        depthSwapchainCreateInfo.faceCount = 1;
+                        depthSwapchainCreateInfo.sampleCount = m_graphicsPlugin->GetSupportedSwapchainSampleCount(vp);
+                        depthSwapchainCreateInfo.usageFlags =
+                            XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+                        Swapchain depthSwapchain{};
+                        depthSwapchain.width = depthSwapchainCreateInfo.width;
+                        depthSwapchain.height = depthSwapchainCreateInfo.height;
+                        CHECK_XRCMD(xrCreateSwapchain(m_session, &depthSwapchainCreateInfo, &depthSwapchain.handle));
+
+                        m_depthSwapchains.push_back(depthSwapchain);
+
+                        uint32_t depthImageCount;
+                        CHECK_XRCMD(xrEnumerateSwapchainImages(depthSwapchain.handle, 0, &depthImageCount, nullptr));
+
+                        // TODO: support this
+                        if (depthImageCount != imageCount) {
+                            THROW("This runtime has different color and depth swapchain lengths");
+                        }
+
+                        ISwapchainImageData* swapchainImages = m_graphicsPlugin->AllocateSwapchainImageDataWithDepthSwapchain(
+                            imageCount, swapchainCreateInfo, depthSwapchain.handle, depthSwapchainCreateInfo);
+                        CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, imageCount, &imageCount,
+                                                               swapchainImages->GetColorImageArray()));
+
+                        CHECK_XRCMD(xrEnumerateSwapchainImages(depthSwapchain.handle, depthImageCount, &depthImageCount,
+                                                               swapchainImages->GetDepthImageArray()));
+
+                        m_swapchainImages.insert(std::make_pair(swapchain.handle, std::move(swapchainImages)));
+                    } else {
+                        ISwapchainImageData* swapchainImages =
+                            m_graphicsPlugin->AllocateSwapchainImageData(imageCount, swapchainCreateInfo);
+                        CHECK_XRCMD(xrEnumerateSwapchainImages(swapchain.handle, imageCount, &imageCount,
+                                                               swapchainImages->GetColorImageArray()));
+
+                        m_swapchainImages.insert(std::make_pair(swapchain.handle, std::move(swapchainImages)));
+                    }
                 }
             }
         }
@@ -1010,7 +1121,7 @@ struct OpenXrProgram : IOpenXrProgram {
 
         CHECK(viewCountOutput == viewCapacityInput);
         CHECK(viewCountOutput == m_configViews.size());
-        CHECK(viewCountOutput == m_swapchains.size());
+        CHECK(viewCountOutput == m_swapchainViews.size());
 
         projectionLayerViews.resize(viewCountOutput);
         if (m_supportsDepthLayer) {
@@ -1057,50 +1168,63 @@ struct OpenXrProgram : IOpenXrProgram {
             }
         }
 
+        std::vector<uint32_t> acquiredColorImageIndices(m_swapchains.size(), std::numeric_limits<uint32_t>::max());
+        std::vector<bool> acquiredColorSwapchains(m_swapchains.size(), false);
+
         // Render view to the appropriate part of the swapchain image.
         for (uint32_t i = 0; i < viewCountOutput; i++) {
-            // Each view has a separate swapchain which is acquired, rendered to, and released.
-            const Swapchain viewSwapchain = m_swapchains[i];
+            const SwapchainViewData& viewSwapchainData = m_swapchainViews[i];
+            const Swapchain viewSwapchain = m_swapchains[viewSwapchainData.colorSwapchainIndex];
 
-            XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (!acquiredColorSwapchains[viewSwapchainData.colorSwapchainIndex]) {
+                XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+                uint32_t swapchainImageIndex;
+                CHECK_XRCMD(xrAcquireSwapchainImage(viewSwapchain.handle, &acquireInfo, &swapchainImageIndex));
 
-            uint32_t swapchainImageIndex;
-            CHECK_XRCMD(xrAcquireSwapchainImage(viewSwapchain.handle, &acquireInfo, &swapchainImageIndex));
+                XrSwapchainImageWaitInfo waitInfo{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+                waitInfo.timeout = XR_INFINITE_DURATION;
+                CHECK_XRCMD(xrWaitSwapchainImage(viewSwapchain.handle, &waitInfo));
 
-            XrSwapchainImageWaitInfo waitInfo{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            waitInfo.timeout = XR_INFINITE_DURATION;
-            CHECK_XRCMD(xrWaitSwapchainImage(viewSwapchain.handle, &waitInfo));
-
-            m_swapchainImages[viewSwapchain.handle]->AcquireAndWaitDepthSwapchainImage(swapchainImageIndex);
+                acquiredColorImageIndices[viewSwapchainData.colorSwapchainIndex] = swapchainImageIndex;
+                acquiredColorSwapchains[viewSwapchainData.colorSwapchainIndex] = true;
+                m_swapchainImages[viewSwapchain.handle]->AcquireAndWaitDepthSwapchainImage(swapchainImageIndex);
+            }
 
             projectionLayerViews[i] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
             projectionLayerViews[i].pose = m_views[i].pose;
             projectionLayerViews[i].fov = m_views[i].fov;
             projectionLayerViews[i].subImage.swapchain = viewSwapchain.handle;
-            projectionLayerViews[i].subImage.imageRect.offset = {0, 0};
-            projectionLayerViews[i].subImage.imageRect.extent = {viewSwapchain.width, viewSwapchain.height};
+            projectionLayerViews[i].subImage.imageRect = viewSwapchainData.colorImageRect;
 
             if (m_supportsDepthLayer) {
+                const Swapchain depthSwapchain = m_depthSwapchains[viewSwapchainData.depthSwapchainIndex];
                 projectionLayerViews[i].next = &depthInfos[i];
                 depthInfos[i].type = XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR;
-                depthInfos[i].subImage.swapchain = m_depthSwapchains[i].handle;
-                depthInfos[i].subImage.imageRect.offset = {0, 0};
-                depthInfos[i].subImage.imageRect.extent = {m_depthSwapchains[i].width, m_depthSwapchains[i].height};
+                depthInfos[i].subImage.swapchain = depthSwapchain.handle;
+                depthInfos[i].subImage.imageRect = viewSwapchainData.depthImageRect;
                 depthInfos[i].minDepth = 0;
                 depthInfos[i].maxDepth = 1;
                 depthInfos[i].nearZ = 0.05f;
                 depthInfos[i].farZ = 100.0f;
             }
 
+            const uint32_t swapchainImageIndex = acquiredColorImageIndices[viewSwapchainData.colorSwapchainIndex];
             const XrSwapchainImageBaseHeader* const swapchainImage =
                 m_swapchainImages[viewSwapchain.handle]->GetGenericColorImage(swapchainImageIndex);
             m_graphicsPlugin->RenderView(projectionLayerViews[i], swapchainImage, m_colorSwapchainFormat, cubes);
+        }
 
+        for (size_t swapchainIndex = 0; swapchainIndex < m_swapchains.size(); ++swapchainIndex) {
+            if (!acquiredColorSwapchains[swapchainIndex]) {
+                continue;
+            }
+
+            const Swapchain viewSwapchain = m_swapchains[swapchainIndex];
             XrSwapchainImageReleaseInfo releaseInfo{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             CHECK_XRCMD(xrReleaseSwapchainImage(viewSwapchain.handle, &releaseInfo));
-
             m_swapchainImages[viewSwapchain.handle]->ReleaseDepthSwapchainImage();
         }
+
 
         layer.space = m_appSpace;
         layer.layerFlags =
@@ -1129,6 +1253,7 @@ struct OpenXrProgram : IOpenXrProgram {
     std::vector<XrViewConfigurationView> m_configViews;
     std::vector<Swapchain> m_swapchains;
     std::vector<Swapchain> m_depthSwapchains;
+    std::vector<SwapchainViewData> m_swapchainViews;
     std::map<XrSwapchain, ISwapchainImageData*> m_swapchainImages;
     std::vector<XrView> m_views;
     int64_t m_colorSwapchainFormat{-1};

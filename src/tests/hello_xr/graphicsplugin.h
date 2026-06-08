@@ -63,6 +63,9 @@ struct IGraphicsPlugin {
         return view.recommendedSwapchainSampleCount;
     }
 
+    // Returns true when this graphics plugin wants stereo views packed into a single shared SBS swapchain.
+    virtual bool UsePackedStereoSwapchain() const { return false; }
+
     // ClearColor depends on the environment (blend mode). We will set this after initialization
     // based on the blend mode selected / available.
     virtual void SetClearColor(const std::array<float, 4> clearColor) = 0;
