@@ -301,8 +301,32 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
         const bool clearRenderTarget = layerView.subImage.imageRect.offset.x == 0;
         if (clearRenderTarget) {
             // Clear swapchain and depth buffer only for the first packed stereo eye.
-            m_deviceContext->ClearRenderTargetView(renderTargetView.Get(), static_cast<const FLOAT*>(m_clearColor.data()));
-            m_deviceContext->ClearDepthStencilView(depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+
+            if (m_frozenFrameCount != 0)
+            {
+                // Debug: compute ping-pong clear color based on frozen frame count.
+                // Every 60 frames alternates between two distinct background colors.
+                // Within each 60-frame group, vary a channel to encode the frame number.
+                std::array<float, 4> debugClearColor;
+                const int frameGroup = (m_frozenFrameCount / 60) % 2;
+                const int frameInGroup = m_frozenFrameCount % 60;
+                const float frameRatio = frameInGroup / 59.0f;
+
+                if (frameGroup == 0) {
+                    // Group A (frames 0-59, 120-179, ...): dark slate-gray base, red channel varies
+                    debugClearColor = {0.08f + frameRatio * 0.40f, 0.20f, 0.25f, 1.0f};
+                } else {
+                    // Group B (frames 60-119, 180-239, ...): dark navy-blue base, green channel varies
+                    debugClearColor = {0.12f, 0.10f + frameRatio * 0.35f, 0.30f + frameRatio * 0.30f, 1.0f};
+                }
+
+                m_deviceContext->ClearRenderTargetView(renderTargetView.Get(), static_cast<const FLOAT*>(debugClearColor.data()));
+            }
+            else
+            {
+                m_deviceContext->ClearRenderTargetView(renderTargetView.Get(), static_cast<const FLOAT*>(m_clearColor.data()));
+                m_deviceContext->ClearDepthStencilView(depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+            }
         }
 
         ID3D11RenderTargetView* renderTargets[] = {renderTargetView.Get()};
@@ -350,6 +374,8 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
 
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 
+    void SetFrozenFrameCount(uint32_t frameCount) override { m_frozenFrameCount = frameCount; }
+
    private:
     ComPtr<ID3D11Device> m_device;
     ComPtr<ID3D11DeviceContext> m_deviceContext;
@@ -363,6 +389,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
     ComPtr<ID3D11Buffer> m_cubeVertexBuffer;
     ComPtr<ID3D11Buffer> m_cubeIndexBuffer;
     std::array<float, 4> m_clearColor;
+    uint32_t m_frozenFrameCount{0};
 };
 }  // namespace
 

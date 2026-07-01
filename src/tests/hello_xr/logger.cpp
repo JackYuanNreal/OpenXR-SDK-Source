@@ -51,7 +51,7 @@ void Write(Level severity, const std::string& msg) {
     ((severity == Level::Error) ? std::clog : std::cout) << out.str();
 #if defined(_WIN32)
     // OutputDebugStringA(out.str().c_str());
-    std::cout << out.str();
+    std::cout << out.str() << std::endl;
 #endif
 #if defined(ANDROID)
     if (severity == Level::Error)

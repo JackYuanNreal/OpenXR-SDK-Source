@@ -69,6 +69,9 @@ struct IGraphicsPlugin {
     // ClearColor depends on the environment (blend mode). We will set this after initialization
     // based on the blend mode selected / available.
     virtual void SetClearColor(const std::array<float, 4> clearColor) = 0;
+
+    // Set the frozen frame count for debug visualization (frame number on screen, ping-pong bg color).
+    virtual void SetFrozenFrameCount(uint32_t /*frameCount*/) {}
 };
 
 // Graphics API factories are forward declared here.

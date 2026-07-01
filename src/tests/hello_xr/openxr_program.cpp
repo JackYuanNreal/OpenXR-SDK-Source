@@ -13,6 +13,7 @@
 #include <common/xr_linear.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <set>
 #include <limits>
@@ -78,6 +79,7 @@ inline XrReferenceSpaceCreateInfo GetXrReferenceSpaceCreateInfo(const std::strin
     } else if (EqualsIgnoreCase(referenceSpaceTypeStr, "Local")) {
         referenceSpaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     } else if (EqualsIgnoreCase(referenceSpaceTypeStr, "Stage")) {
+        referenceSpaceCreateInfo.poseInReferenceSpace = Math::Pose::RotateCCWAboutYAxis(0.f, {0.5f, 0.f, -2.f});
         referenceSpaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
     } else if (EqualsIgnoreCase(referenceSpaceTypeStr, "StageLeft")) {
         referenceSpaceCreateInfo.poseInReferenceSpace = Math::Pose::RotateCCWAboutYAxis(0.f, {-2.f, 0.f, -2.f});
@@ -597,7 +599,7 @@ struct OpenXrProgram : IOpenXrProgram {
     void CreateVisualizedSpaces() {
         CHECK(m_session != XR_NULL_HANDLE);
 
-        std::string visualizedSpaces[] = {"ViewFront",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
+        std::string visualizedSpaces[] = {"StageRightRotated",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
                                           "StageRightRotated"};
 
         for (const auto& visualizedSpace : visualizedSpaces) {
@@ -1074,6 +1076,26 @@ struct OpenXrProgram : IOpenXrProgram {
     void RenderFrame() override {
         CHECK(m_session != XR_NULL_HANDLE);
 
+        // FPS counting: count frames and report every second.
+        m_fpsFrameCount++;
+        m_frozenFrameCount++;
+        {
+            auto now = std::chrono::steady_clock::now();
+            Log::Write(Log::Level::Info, Fmt("Frame: %d, now: %lld", m_frozenFrameCount, now.time_since_epoch().count()));
+            if (m_fpsLastReportTime.time_since_epoch().count() == 0) {
+                m_fpsLastReportTime = now;
+            } else {
+                auto elapsedMs =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(now - m_fpsLastReportTime).count();
+                if (elapsedMs >= 1000) {
+                    float fps = m_fpsFrameCount / (static_cast<float>(elapsedMs) * 0.001f);
+                    Log::Write(Log::Level::Info, Fmt("Frame:%d FPS: %d, now: %lld, elapsed: %lld", m_frozenFrameCount, (int)fps, now.time_since_epoch().count(), elapsedMs));
+                    m_fpsFrameCount = 0;
+                    m_fpsLastReportTime = now;
+                }
+            }
+        }
+
         XrFrameWaitInfo frameWaitInfo{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frameState{XR_TYPE_FRAME_STATE};
         CHECK_XRCMD(xrWaitFrame(m_session, &frameWaitInfo, &frameState));
@@ -1099,6 +1121,13 @@ struct OpenXrProgram : IOpenXrProgram {
         CHECK_XRCMD(xrEndFrame(m_session, &frameEndInfo));
     }
 
+    bool ResetFrozenPose() {
+        m_frozenPoseCaptured = false;
+        m_frozenPoseCaptured2 = false;
+        m_frozenFrameCount = 0;
+        return true;
+    }
+
     bool RenderLayer(XrTime predictedDisplayTime, std::vector<XrCompositionLayerProjectionView>& projectionLayerViews,
                      std::vector<XrCompositionLayerDepthInfoKHR>& depthInfos, XrCompositionLayerProjection& layer) {
         XrResult res;
@@ -1117,6 +1146,66 @@ struct OpenXrProgram : IOpenXrProgram {
         if ((viewState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) == 0 ||
             (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) == 0) {
             return false;  // There is no valid tracking poses for the views.
+        }
+
+        // Debug: freeze the head pose to the first valid frame, so every
+        // subsequent frame uses the same view poses for both rendering and
+        // composition submission.
+        if (false) {
+            
+            m_graphicsPlugin->SetFrozenFrameCount(m_frozenFrameCount);
+
+            if (!m_frozenPoseCaptured && m_frozenFrameCount == 30) {
+                m_frozenViews.assign(m_views.begin(), m_views.end());
+                m_frozenPoseCaptured = true;
+            }
+            if (!m_frozenPoseCaptured2 && m_frozenFrameCount == 120) {
+                m_frozenViews2.assign(m_views.begin(), m_views.end());
+                m_frozenPoseCaptured2 = true;
+            }
+
+            if (m_frozenPoseCaptured && m_frozenPoseCaptured2) {
+                Log::Write(Log::Level::Verbose, Fmt("Using frozen views, frame %d", m_frozenFrameCount));
+                // Overwrite live views with the frozen snapshot.
+                int loopFrameCount = 60;
+
+                static bool frozen_first_view = false;
+                bool use_first_views = (m_frozenFrameCount / loopFrameCount) % 2 == 0;
+                if (frozen_first_view != use_first_views) {
+                    frozen_first_view = use_first_views;
+                    Log::Write(Log::Level::Verbose, Fmt("Switching to %s views", use_first_views ? "first" : "second"));
+                }
+
+                if (frozen_first_view)
+                    std::copy(m_frozenViews.begin(), m_frozenViews.end(), m_views.begin());
+                else
+                    std::copy(m_frozenViews2.begin(), m_frozenViews2.end(), m_views.begin());
+
+                // Debug save frame
+                static int debug_save_trigger = 0;
+                if (m_frozenFrameCount == 150
+                    || m_frozenFrameCount == 178
+                    || m_frozenFrameCount == 179
+                    || m_frozenFrameCount == 180
+                    || m_frozenFrameCount == 181
+                    || m_frozenFrameCount == 182
+                    || m_frozenFrameCount == 190) {
+                    debug_save_trigger++;
+                    Log::Write(Log::Level::Verbose, Fmt("Saving frozen views, frame %d, trigger: %d, frozen_first_view: %s", m_frozenFrameCount, debug_save_trigger, frozen_first_view ? "true" : "false"));
+                    
+                    const std::string path = "c:\\Workspace\\Debug\\nrsdk\\DebugRender\\save";
+                    FILE* file = fopen(path.c_str(), "w");
+                    if (file) {
+                        fseek(file, 0, SEEK_END);
+                        fprintf(file, "%d\n", debug_save_trigger);
+                        fclose(file);
+                    }
+                }
+            }
+
+            // if (m_frozenFrameCount > 600) {
+            //     ResetFrozenPose();
+            // }
         }
 
         CHECK(viewCountOutput == viewCapacityInput);
@@ -1195,6 +1284,7 @@ struct OpenXrProgram : IOpenXrProgram {
             projectionLayerViews[i].fov = m_views[i].fov;
             projectionLayerViews[i].subImage.swapchain = viewSwapchain.handle;
             projectionLayerViews[i].subImage.imageRect = viewSwapchainData.colorImageRect;
+            // projectionLayerViews[i].subImage.imageArrayIndex = viewSwapchainData.colorImageArrayIndex;
 
             if (m_supportsDepthLayer) {
                 const Swapchain depthSwapchain = m_depthSwapchains[viewSwapchainData.depthSwapchainIndex];
@@ -1256,6 +1346,14 @@ struct OpenXrProgram : IOpenXrProgram {
     std::vector<SwapchainViewData> m_swapchainViews;
     std::map<XrSwapchain, ISwapchainImageData*> m_swapchainImages;
     std::vector<XrView> m_views;
+    // Debug: freeze head pose to the first valid frame so rendering and
+    // composition submission use the same fixed pose every frame.
+    std::vector<XrView> m_frozenViews;
+    std::vector<XrView> m_frozenViews2;
+    bool m_frozenPoseCaptured{false};
+    bool m_frozenPoseCaptured2 { false };
+    uint32_t m_frozenFrameCount{0};
+
     int64_t m_colorSwapchainFormat{-1};
     int64_t m_depthSwapchainFormat{-1};
 
@@ -1267,6 +1365,10 @@ struct OpenXrProgram : IOpenXrProgram {
 
     XrEventDataBuffer m_eventDataBuffer;
     InputState m_input;
+
+    // FPS statistics
+    std::chrono::steady_clock::time_point m_fpsLastReportTime{};
+    uint32_t m_fpsFrameCount{0};
 };
 }  // namespace
 
