@@ -299,9 +299,9 @@ int main(int argc, char* argv[]) {
         // Parse command-line arguments into Options.
         std::shared_ptr<Options> options = std::make_shared<Options>();
         options->GraphicsPlugin = "D3D11";
-        // if (!UpdateOptionsFromCommandLine(*options, argc, argv)) {
-        //     return 1;
-        // }
+        if (!UpdateOptionsFromCommandLine(*options, argc, argv)) {
+            return 1;
+        }
 
         std::shared_ptr<PlatformData> data = std::make_shared<PlatformData>();
 

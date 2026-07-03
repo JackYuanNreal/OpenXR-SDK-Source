@@ -233,7 +233,7 @@ struct OpenXrProgram : IOpenXrProgram {
         strcpy(createInfo.applicationInfo.applicationName, "HelloXR");
 
         // Current version is 1.1.x, but hello_xr only requires 1.0.x
-        createInfo.applicationInfo.apiVersion = XR_API_VERSION_1_1;
+        createInfo.applicationInfo.apiVersion = XR_API_VERSION_1_0;
 
         CHECK_XRCMD(xrCreateInstance(&createInfo, &m_instance));
     }
@@ -599,7 +599,7 @@ struct OpenXrProgram : IOpenXrProgram {
     void CreateVisualizedSpaces() {
         CHECK(m_session != XR_NULL_HANDLE);
 
-        std::string visualizedSpaces[] = {"StageRightRotated",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
+        std::string visualizedSpaces[] = {"ViewFront",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
                                           "StageRightRotated"};
 
         for (const auto& visualizedSpace : visualizedSpaces) {
@@ -1284,7 +1284,6 @@ struct OpenXrProgram : IOpenXrProgram {
             projectionLayerViews[i].fov = m_views[i].fov;
             projectionLayerViews[i].subImage.swapchain = viewSwapchain.handle;
             projectionLayerViews[i].subImage.imageRect = viewSwapchainData.colorImageRect;
-            // projectionLayerViews[i].subImage.imageArrayIndex = viewSwapchainData.colorImageArrayIndex;
 
             if (m_supportsDepthLayer) {
                 const Swapchain depthSwapchain = m_depthSwapchains[viewSwapchainData.depthSwapchainIndex];
