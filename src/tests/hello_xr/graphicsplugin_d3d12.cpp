@@ -638,9 +638,13 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         const float debugClearColorRight[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // Blue
         const float* clearColor = (viewIndex == 0) ? debugClearColorLeft : debugClearColorRight;
 
-        // Clear swapchain and depth buffer. NOTE: This will clear the entire render target view, not just the specified view.
-        cmdList->ClearRenderTargetView(renderTargetView, clearColor, 0, nullptr);
-        cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        // Clear swapchain and depth buffer only for the first packed stereo eye.
+        // In packed stereo mode, both eyes share the same texture, so clearing on the second
+        // eye would wipe out the first eye's rendering.
+        if (layerView.subImage.imageRect.offset.x == 0) {
+            cmdList->ClearRenderTargetView(renderTargetView, clearColor, 0, nullptr);
+            cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        }
 
         D3D12_CPU_DESCRIPTOR_HANDLE renderTargets[] = {renderTargetView};
         cmdList->OMSetRenderTargets((UINT)ArraySize(renderTargets), renderTargets, true, &depthStencilView);
@@ -649,9 +653,14 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         (void)cubes;
         (void)layerView;
 #else
-        // Clear swapchain and depth buffer. NOTE: This will clear the entire render target view, not just the specified view.
-        cmdList->ClearRenderTargetView(renderTargetView, static_cast<const FLOAT*>(m_clearColor.data()), 0, nullptr);
-        cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        // Clear swapchain and depth buffer only for the first packed stereo eye.
+        // In packed stereo mode, both eyes share the same texture, so clearing on the second
+        // eye would wipe out the first eye's rendering.
+        const bool clearRenderTarget = layerView.subImage.imageRect.offset.x == 0;
+        if (clearRenderTarget) {
+            cmdList->ClearRenderTargetView(renderTargetView, static_cast<const FLOAT*>(m_clearColor.data()), 0, nullptr);
+            cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        }
 
         D3D12_CPU_DESCRIPTOR_HANDLE renderTargets[] = {renderTargetView};
         cmdList->OMSetRenderTargets((UINT)ArraySize(renderTargets), renderTargets, true, &depthStencilView);
@@ -741,7 +750,7 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         CpuWaitForFence(m_fenceValue);
     }
 
-    bool UsePackedStereoSwapchain() const override { return false; }
+    bool UsePackedStereoSwapchain() const override { return true; }
     
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 
