@@ -307,7 +307,7 @@ struct OpenXrProgram : IOpenXrProgram {
         CHECK_XRCMD(xrEnumerateEnvironmentBlendModes(m_instance, m_systemId, type, count, &count, blendModes.data()));
 
         for (XrEnvironmentBlendMode mode : blendModes) {
-            const bool blendModeMatch = (mode == m_blendMode);
+            const bool blendModeMatch = (mode == m_blendMode); 
             Log::Write(Log::Level::Info,
                        Fmt("    Environment Blend Mode (%s) : %s", to_string(mode), blendModeMatch ? "(Selected)" : ""));
         }
@@ -318,6 +318,7 @@ struct OpenXrProgram : IOpenXrProgram {
         static const std::array<float, 4> TransparentBlack{{0.0f, 0.0f, 0.0f, 0.0f}};
         static const std::array<float, 4> Black{{0.0f, 0.0f, 0.0f, 1.0f}};
 
+        //return SlateGrey;
         switch (m_blendMode) {
             case XR_ENVIRONMENT_BLEND_MODE_OPAQUE:
                 return SlateGrey;
@@ -730,7 +731,7 @@ struct OpenXrProgram : IOpenXrProgram {
                 //           "Packed stereo swapchain height exceeds runtime maximum");
 
                 Log::Write(Log::Level::Info,
-                           Fmt("Creating D3D11 SBS packed stereo color %s swapchain with dimensions Width=%d Height=%d SampleCount=%d",
+                           Fmt("Creating SBS packed stereo color %s swapchain with dimensions Width=%d Height=%d SampleCount=%d",
                                m_depthSwapchainFormat == -1 ? "" : "and depth", packedWidth, packedHeight, packedSampleCount));
 
                 XrSwapchainCreateInfo swapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -1081,7 +1082,7 @@ struct OpenXrProgram : IOpenXrProgram {
         m_frozenFrameCount++;
         {
             auto now = std::chrono::steady_clock::now();
-            Log::Write(Log::Level::Info, Fmt("Frame: %d, now: %lld", m_frozenFrameCount, now.time_since_epoch().count()));
+            Log::Write(Log::Level::Info, Fmt("App XRFrameCounter: %d, now: %lld", m_frozenFrameCount, now.time_since_epoch().count()));
             if (m_fpsLastReportTime.time_since_epoch().count() == 0) {
                 m_fpsLastReportTime = now;
             } else {
@@ -1089,7 +1090,7 @@ struct OpenXrProgram : IOpenXrProgram {
                     std::chrono::duration_cast<std::chrono::milliseconds>(now - m_fpsLastReportTime).count();
                 if (elapsedMs >= 1000) {
                     float fps = m_fpsFrameCount / (static_cast<float>(elapsedMs) * 0.001f);
-                    Log::Write(Log::Level::Info, Fmt("Frame:%d FPS: %d, now: %lld, elapsed: %lld", m_frozenFrameCount, (int)fps, now.time_since_epoch().count(), elapsedMs));
+                    Log::Write(Log::Level::Info, Fmt("App XRFrame:%d FPS: %d, now: %lld, elapsed: %lld", m_frozenFrameCount, (int)fps, now.time_since_epoch().count(), elapsedMs));
                     m_fpsFrameCount = 0;
                     m_fpsLastReportTime = now;
                 }
@@ -1151,6 +1152,7 @@ struct OpenXrProgram : IOpenXrProgram {
         // Debug: freeze the head pose to the first valid frame, so every
         // subsequent frame uses the same view poses for both rendering and
         // composition submission.
+        static bool frozen_first_view = false;
         if (false) {
             
             m_graphicsPlugin->SetFrozenFrameCount(m_frozenFrameCount);
@@ -1169,43 +1171,42 @@ struct OpenXrProgram : IOpenXrProgram {
                 // Overwrite live views with the frozen snapshot.
                 int loopFrameCount = 60;
 
-                static bool frozen_first_view = false;
                 bool use_first_views = (m_frozenFrameCount / loopFrameCount) % 2 == 0;
                 if (frozen_first_view != use_first_views) {
                     frozen_first_view = use_first_views;
                     Log::Write(Log::Level::Verbose, Fmt("Switching to %s views", use_first_views ? "first" : "second"));
                 }
 
-                if (frozen_first_view)
-                    std::copy(m_frozenViews.begin(), m_frozenViews.end(), m_views.begin());
-                else
+                //if (frozen_first_view)
+                //    std::copy(m_frozenViews.begin(), m_frozenViews.end(), m_views.begin());
+                //else
                     std::copy(m_frozenViews2.begin(), m_frozenViews2.end(), m_views.begin());
-
-                // Debug save frame
-                static int debug_save_trigger = 0;
-                if (m_frozenFrameCount == 150
-                    || m_frozenFrameCount == 178
-                    || m_frozenFrameCount == 179
-                    || m_frozenFrameCount == 180
-                    || m_frozenFrameCount == 181
-                    || m_frozenFrameCount == 182
-                    || m_frozenFrameCount == 190) {
-                    debug_save_trigger++;
-                    Log::Write(Log::Level::Verbose, Fmt("Saving frozen views, frame %d, trigger: %d, frozen_first_view: %s", m_frozenFrameCount, debug_save_trigger, frozen_first_view ? "true" : "false"));
-                    
-                    const std::string path = "c:\\Workspace\\Debug\\nrsdk\\DebugRender\\save";
-                    FILE* file = fopen(path.c_str(), "w");
-                    if (file) {
-                        fseek(file, 0, SEEK_END);
-                        fprintf(file, "%d\n", debug_save_trigger);
-                        fclose(file);
-                    }
-                }
             }
 
             // if (m_frozenFrameCount > 600) {
             //     ResetFrozenPose();
             // }
+        }
+
+        // Debug save frame
+        static int debug_save_trigger = 0;
+        if (m_frozenFrameCount == 150
+            // || m_frozenFrameCount == 178
+            // || m_frozenFrameCount == 179
+            // || m_frozenFrameCount == 180
+            // || m_frozenFrameCount == 181
+            // || m_frozenFrameCount == 182
+            || m_frozenFrameCount == 190) {
+            debug_save_trigger++;
+            Log::Write(Log::Level::Verbose, Fmt("Saving frozen views, frame %d, trigger: %d, frozen_first_view: %s", m_frozenFrameCount, debug_save_trigger, frozen_first_view ? "true" : "false"));
+            
+            const std::string path = "c:\\Workspace\\Debug\\nrsdk\\DebugRender\\save";
+            FILE* file = fopen(path.c_str(), "w");
+            if (file) {
+                fseek(file, 0, SEEK_END);
+                fprintf(file, "%d\n", debug_save_trigger);
+                fclose(file);
+            }
         }
 
         CHECK(viewCountOutput == viewCapacityInput);
@@ -1300,7 +1301,7 @@ struct OpenXrProgram : IOpenXrProgram {
             const uint32_t swapchainImageIndex = acquiredColorImageIndices[viewSwapchainData.colorSwapchainIndex];
             const XrSwapchainImageBaseHeader* const swapchainImage =
                 m_swapchainImages[viewSwapchain.handle]->GetGenericColorImage(swapchainImageIndex);
-            m_graphicsPlugin->RenderView(projectionLayerViews[i], swapchainImage, m_colorSwapchainFormat, cubes);
+            m_graphicsPlugin->RenderView(projectionLayerViews[i], swapchainImage, m_colorSwapchainFormat, cubes, i);
         }
 
         for (size_t swapchainIndex = 0; swapchainIndex < m_swapchains.size(); ++swapchainIndex) {

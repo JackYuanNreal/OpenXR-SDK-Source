@@ -86,7 +86,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
 
         InitializeResources();
 
-        Log::Write(Log::Level::Verbose, "D3D11 device created successfully");
+        Log::Write(Log::Level::Verbose, Fmt("D3D11 device created successfully, device=0x%llx", (uint64_t)m_device.Get()));
         m_graphicsBinding.device = m_device.Get();
     }
 
@@ -278,7 +278,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
     }
 
     void RenderView(const XrCompositionLayerProjectionView& layerView, const XrSwapchainImageBaseHeader* swapchainImage,
-                    int64_t /* swapchainFormat */, const std::vector<Cube>& cubes) override {
+                    int64_t /* swapchainFormat */, const std::vector<Cube>& cubes, uint32_t /* viewIndex */) override {
         CHECK(layerView.subImage.imageArrayIndex == 0);  // Texture arrays not supported.
 
         D3D11SwapchainImageData* swapchainData;

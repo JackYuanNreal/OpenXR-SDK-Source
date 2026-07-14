@@ -21,6 +21,10 @@
 using namespace Microsoft::WRL;
 using namespace DirectX;
 
+// Debug: set to 1 to render left eye solid red, right eye solid blue.
+// Set to 0 for normal cube rendering.
+#define DEBUG_EYE_COLOR 0
+
 namespace {
 void InitializeD3D12DeviceForAdapter(IDXGIAdapter1* adapter, D3D_FEATURE_LEVEL minimumFeatureLevel, ID3D12Device** device) {
 #if !defined(NDEBUG)
@@ -172,8 +176,13 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         // Create the D3D12 device for the adapter associated with the system.
         XrGraphicsRequirementsD3D12KHR graphicsRequirements{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
         CHECK_XRCMD(pfnGetD3D12GraphicsRequirementsKHR(instance, systemId, &graphicsRequirements));
+
+        Log::Write(Log::Level::Verbose, Fmt("D3D12 Graphics Requirements: AdapterLuid=%d:%d MinimumFeatureLevel=%d", graphicsRequirements.adapterLuid.HighPart,
+                                         graphicsRequirements.adapterLuid.LowPart, graphicsRequirements.minFeatureLevel));
+
         const ComPtr<IDXGIAdapter1> adapter = GetAdapter(graphicsRequirements.adapterLuid);
 
+        Log::Write(Log::Level::Verbose, "Creating D3D12 device...");
         // Create a list of feature levels which are both supported by the OpenXR runtime and this application.
         InitializeD3D12DeviceForAdapter(adapter.Get(), graphicsRequirements.minFeatureLevel, m_device.ReleaseAndGetAddressOf());
 
@@ -184,9 +193,9 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
                                                  reinterpret_cast<void**>(m_cmdQueue.ReleaseAndGetAddressOf())));
 
         InitializeResources();
-
         m_graphicsBinding.device = m_device.Get();
         m_graphicsBinding.queue = m_cmdQueue.Get();
+        Log::Write(Log::Level::Verbose, Fmt("D3D12 device created successfully, device=0x%llx, queue=0x%llx", (uint64_t)m_device.Get(), (uint64_t)m_cmdQueue.Get()));
     }
 
     void InitializeResources() {
@@ -541,7 +550,7 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
     }
 
     void RenderView(const XrCompositionLayerProjectionView& layerView, const XrSwapchainImageBaseHeader* swapchainImage,
-                    int64_t swapchainFormat, const std::vector<Cube>& cubes) override {
+                    int64_t swapchainFormat, const std::vector<Cube>& cubes, uint32_t viewIndex) override {
         CHECK(layerView.subImage.imageArrayIndex == 0);  // Texture arrays not supported.
 
         D3D12SwapchainImageData* swapchainData;
@@ -622,6 +631,24 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         }
         m_device->CreateDepthStencilView(depthStencilTexture, &depthStencilViewDesc, depthStencilView);
 
+#if DEBUG_EYE_COLOR
+        // Debug: left eye = red, right eye = blue.
+        // In OpenXR, viewIndex 0 is the left eye, viewIndex 1 is the right eye.
+        const float debugClearColorLeft[4] = {1.0f, 0.0f, 0.0f, 1.0f};   // Red
+        const float debugClearColorRight[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // Blue
+        const float* clearColor = (viewIndex == 0) ? debugClearColorLeft : debugClearColorRight;
+
+        // Clear swapchain and depth buffer. NOTE: This will clear the entire render target view, not just the specified view.
+        cmdList->ClearRenderTargetView(renderTargetView, clearColor, 0, nullptr);
+        cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+
+        D3D12_CPU_DESCRIPTOR_HANDLE renderTargets[] = {renderTargetView};
+        cmdList->OMSetRenderTargets((UINT)ArraySize(renderTargets), renderTargets, true, &depthStencilView);
+
+        // Skip cube rendering so each eye shows a solid color (red/blue).
+        (void)cubes;
+        (void)layerView;
+#else
         // Clear swapchain and depth buffer. NOTE: This will clear the entire render target view, not just the specified view.
         cmdList->ClearRenderTargetView(renderTargetView, static_cast<const FLOAT*>(m_clearColor.data()), 0, nullptr);
         cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
@@ -685,6 +712,7 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
 
             offset += cubeCBufferSize;
         }
+#endif
 
         CHECK_HRCMD(cmdList->Close());
         ID3D12CommandList* cmdLists[] = {cmdList.Get()};
@@ -713,6 +741,8 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         CpuWaitForFence(m_fenceValue);
     }
 
+    bool UsePackedStereoSwapchain() const override { return false; }
+    
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 
    private:
