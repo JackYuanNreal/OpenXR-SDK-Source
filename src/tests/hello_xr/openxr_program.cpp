@@ -1153,7 +1153,8 @@ struct OpenXrProgram : IOpenXrProgram {
         // subsequent frame uses the same view poses for both rendering and
         // composition submission.
         static bool frozen_first_view = false;
-        if (false) {
+        bool debug_frozen_render = false;
+        if (debug_frozen_render) {
             
             m_graphicsPlugin->SetFrozenFrameCount(m_frozenFrameCount);
 
@@ -1185,7 +1186,7 @@ struct OpenXrProgram : IOpenXrProgram {
 
             // if (m_frozenFrameCount > 600) {
             //     ResetFrozenPose();
-            // }
+            // } 
         }
 
         // Debug save frame

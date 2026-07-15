@@ -430,12 +430,16 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
 
         ID3D12Resource* GetViewProjectionCBuffer() const { return viewProjectionCBuffer.Get(); }
 
+        uint64_t GetFenceValue() const { return fenceValue; }
+        void SetFenceValue(uint64_t value) { fenceValue = value; }
+
        private:
         ComPtr<ID3D12Device> m_d3d12Device;
         ComPtr<ID3D12CommandAllocator> commandAllocator;
         ComPtr<ID3D12Resource> modelCBuffer;
         ComPtr<ID3D12Resource> viewProjectionCBuffer;
         std::vector<D3D12FallbackDepthTexture> m_internalDepthTextures;
+        uint64_t fenceValue{0};
     };
 
     ISwapchainImageData* AllocateSwapchainImageData(size_t size, const XrSwapchainCreateInfo& swapchainCreateInfo) override {
@@ -558,8 +562,12 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
 
         std::tie(swapchainData, imageIndex) = m_swapchainImageDataMap.GetDataAndIndexFromBasePointer(swapchainImage);
 
-        // XXX TODO
-        // CpuWaitForFence(swapchainContext.GetFrameFenceValue());
+        // Wait for any previous GPU work using this swapchain's allocator to complete,
+        // since CreateCommandList implicitly resets the command allocator's memory.
+        // Without this, in packed stereo mode, the right eye's CreateCommandList would
+        // reset the allocator while the GPU is still executing the left eye's commands,
+        // corrupting the left half of the shared SBS texture.
+        CpuWaitForFence(swapchainData->GetFenceValue());
 
         auto d3d12Device = m_device;
 
@@ -728,6 +736,7 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         m_cmdQueue->ExecuteCommandLists((UINT)ArraySize(cmdLists), cmdLists);
 
         SignalFence();
+        swapchainData->SetFenceValue(m_fenceValue);
     }
 
     void SignalFence() {
