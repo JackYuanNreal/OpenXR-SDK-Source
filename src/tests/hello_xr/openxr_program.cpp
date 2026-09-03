@@ -225,6 +225,8 @@ struct OpenXrProgram : IOpenXrProgram {
             Log::Write(Log::Level::Info, Fmt("Depth submission NOT supported (%s)", XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME));
         }
 
+        extensions.push_back(XR_EXT_WIN32_APPCONTAINER_COMPATIBLE_EXTENSION_NAME);
+
         XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
         createInfo.next = m_platformPlugin->GetInstanceCreateExtension();
         createInfo.enabledExtensionCount = (uint32_t)extensions.size();
@@ -600,7 +602,7 @@ struct OpenXrProgram : IOpenXrProgram {
     void CreateVisualizedSpaces() {
         CHECK(m_session != XR_NULL_HANDLE);
 
-        std::string visualizedSpaces[] = {"ViewFront",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
+        std::string visualizedSpaces[] = {"Local",        "Local", "Stage", "StageLeft", "StageRight", "StageLeftRotated",
                                           "StageRightRotated"};
 
         for (const auto& visualizedSpace : visualizedSpaces) {
@@ -1156,7 +1158,7 @@ struct OpenXrProgram : IOpenXrProgram {
         bool debug_frozen_render = false;
         if (debug_frozen_render) {
             
-            m_graphicsPlugin->SetFrozenFrameCount(m_frozenFrameCount);
+            //m_graphicsPlugin->SetFrozenFrameCount(m_frozenFrameCount);
 
             if (!m_frozenPoseCaptured && m_frozenFrameCount == 30) {
                 m_frozenViews.assign(m_views.begin(), m_views.end());
@@ -1190,23 +1192,26 @@ struct OpenXrProgram : IOpenXrProgram {
         }
 
         // Debug save frame
-        static int debug_save_trigger = 0;
-        if (m_frozenFrameCount == 150
-            // || m_frozenFrameCount == 178
-            // || m_frozenFrameCount == 179
-            // || m_frozenFrameCount == 180
-            // || m_frozenFrameCount == 181
-            // || m_frozenFrameCount == 182
-            || m_frozenFrameCount == 190) {
-            debug_save_trigger++;
-            Log::Write(Log::Level::Verbose, Fmt("Saving frozen views, frame %d, trigger: %d, frozen_first_view: %s", m_frozenFrameCount, debug_save_trigger, frozen_first_view ? "true" : "false"));
-            
-            const std::string path = "c:\\Workspace\\Debug\\nrsdk\\DebugRender\\save";
-            FILE* file = fopen(path.c_str(), "w");
-            if (file) {
-                fseek(file, 0, SEEK_END);
-                fprintf(file, "%d\n", debug_save_trigger);
-                fclose(file);
+        if (false) {
+            static int debug_save_trigger = 0;
+            if (m_frozenFrameCount == 150
+                // || m_frozenFrameCount == 178
+                // || m_frozenFrameCount == 179
+                // || m_frozenFrameCount == 180
+                // || m_frozenFrameCount == 181
+                // || m_frozenFrameCount == 182
+                || m_frozenFrameCount == 190) {
+                debug_save_trigger++;
+                Log::Write(Log::Level::Verbose, Fmt("Saving frozen views, frame %d, trigger: %d, frozen_first_view: %s",
+                                                    m_frozenFrameCount, debug_save_trigger, frozen_first_view ? "true" : "false"));
+
+                const std::string path = "c:\\Workspace\\Debug\\nrsdk\\DebugRender\\save";
+                FILE* file = fopen(path.c_str(), "w");
+                if (file) {
+                    fseek(file, 0, SEEK_END);
+                    fprintf(file, "%d\n", debug_save_trigger);
+                    fclose(file);
+                }
             }
         }
 
