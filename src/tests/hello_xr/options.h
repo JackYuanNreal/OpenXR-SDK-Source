@@ -50,6 +50,8 @@ struct Options {
 
     std::string AppSpace{"Local"};
 
+    std::string StereoSwapchain{"Packed"};
+
     struct {
         XrFormFactor FormFactor{XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
 

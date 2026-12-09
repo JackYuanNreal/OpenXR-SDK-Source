@@ -74,6 +74,7 @@ void ShowHelp() {
     Log::Write(Log::Level::Info, "View configurations:      Mono, Stereo");
     Log::Write(Log::Level::Info, "Environment blend modes:  Opaque, Additive, AlphaBlend");
     Log::Write(Log::Level::Info, "Spaces:                   View, Local, Stage");
+    Log::Write(Log::Level::Info, "Stereo swapchains:        Separate, Packed, SinglePass");
 }
 
 bool UpdateOptionsFromCommandLine(Options& options, int argc, char* argv[]) {
@@ -99,6 +100,8 @@ bool UpdateOptionsFromCommandLine(Options& options, int argc, char* argv[]) {
             options.EnvironmentBlendMode = getNextArg();
         } else if (EqualsIgnoreCase(arg, "--space") || EqualsIgnoreCase(arg, "-s")) {
             options.AppSpace = getNextArg();
+        } else if (EqualsIgnoreCase(arg, "--stereo-swapchain")) {
+            options.StereoSwapchain = getNextArg();
         } else if (EqualsIgnoreCase(arg, "--verbose") || EqualsIgnoreCase(arg, "-v")) {
             Log::SetLevel(Log::Level::Verbose);
         } else if (EqualsIgnoreCase(arg, "--help") || EqualsIgnoreCase(arg, "-h")) {
@@ -124,6 +127,19 @@ bool UpdateOptionsFromCommandLine(Options& options, int argc, char* argv[]) {
         return false;
     }
     return true;
+}
+
+StereoSwapchainMode GetStereoSwapchainMode(const std::string& mode) {
+    if (EqualsIgnoreCase(mode, "Separate")) {
+        return StereoSwapchainMode::Separate;
+    }
+    if (EqualsIgnoreCase(mode, "Packed")) {
+        return StereoSwapchainMode::Packed;
+    }
+    if (EqualsIgnoreCase(mode, "SinglePass")) {
+        return StereoSwapchainMode::SinglePass;
+    }
+    throw std::invalid_argument(Fmt("Unknown stereo swapchain mode '%s'", mode.c_str()));
 }
 #endif
 }  // namespace
@@ -219,6 +235,7 @@ void android_main(struct android_app* app) {
         std::shared_ptr<IPlatformPlugin> platformPlugin = CreatePlatformPlugin(data);
         // Create graphics API implementation.
         std::shared_ptr<IGraphicsPlugin> graphicsPlugin = CreateGraphicsPlugin(options->GraphicsPlugin);
+        graphicsPlugin->SetStereoSwapchainMode(GetStereoSwapchainMode(options->StereoSwapchain));
 
         // Initialize the OpenXR program.
         std::shared_ptr<IOpenXrProgram> program = CreateOpenXrProgram(platformPlugin, graphicsPlugin);
@@ -321,6 +338,7 @@ int main(int argc, char* argv[]) {
 
             // Create graphics API implementation.
             std::shared_ptr<IGraphicsPlugin> graphicsPlugin = CreateGraphicsPlugin(options->GraphicsPlugin);
+            graphicsPlugin->SetStereoSwapchainMode(GetStereoSwapchainMode(options->StereoSwapchain));
 
             // Initialize the OpenXR program.
             std::shared_ptr<IOpenXrProgram> program = CreateOpenXrProgram(platformPlugin, graphicsPlugin);

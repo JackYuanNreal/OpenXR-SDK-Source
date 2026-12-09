@@ -37,6 +37,7 @@ inline std::string GetXrVersionString(XrVersion ver) {
 struct SwapchainViewData {
     uint32_t colorSwapchainIndex{0};
     uint32_t depthSwapchainIndex{0};
+    uint32_t imageArrayIndex{0};
     XrRect2Di colorImageRect{{0, 0}, {0, 0}};
     XrRect2Di depthImageRect{{0, 0}, {0, 0}};
 };
@@ -713,19 +714,28 @@ struct OpenXrProgram : IOpenXrProgram {
                 Log::Write(Log::Level::Verbose, Fmt("Swapchain Formats: %s", swapchainFormatsString.c_str()));
             }
 
-            const bool usePackedStereoSwapchain = viewCount == 2 && m_graphicsPlugin->UsePackedStereoSwapchain();
+            const StereoSwapchainMode stereoSwapchainMode = m_graphicsPlugin->GetStereoSwapchainMode();
+            const bool usePackedStereoSwapchain = viewCount == 2 && stereoSwapchainMode == StereoSwapchainMode::Packed;
+            const bool useSinglePassStereoSwapchain = viewCount == 2 && stereoSwapchainMode == StereoSwapchainMode::SinglePass;
             m_swapchainViews.clear();
             m_swapchainViews.resize(viewCount);
 
-            if (usePackedStereoSwapchain) {
+            if (usePackedStereoSwapchain || useSinglePassStereoSwapchain) {
                 const XrViewConfigurationView& leftView = m_configViews[0];
                 const XrViewConfigurationView& rightView = m_configViews[1];
                 const uint32_t leftWidth = leftView.recommendedImageRectWidth;
                 const uint32_t rightWidth = rightView.recommendedImageRectWidth;
-                const uint32_t packedWidth = leftWidth + rightWidth;
-                const uint32_t packedHeight = std::max(leftView.recommendedImageRectHeight, rightView.recommendedImageRectHeight);
-                const uint32_t packedSampleCount = std::min(m_graphicsPlugin->GetSupportedSwapchainSampleCount(leftView),
+                const bool packedStereo = usePackedStereoSwapchain;
+                CHECK_MSG(packedStereo || (leftWidth == rightWidth &&
+                                            leftView.recommendedImageRectHeight == rightView.recommendedImageRectHeight),
+                          "SinglePass texture-array stereo requires matching recommended view dimensions");
+                const uint32_t sharedWidth = packedStereo ? leftWidth + rightWidth : leftWidth;
+                const uint32_t sharedHeight = packedStereo
+                                                  ? std::max(leftView.recommendedImageRectHeight, rightView.recommendedImageRectHeight)
+                                                  : leftView.recommendedImageRectHeight;
+                const uint32_t sharedSampleCount = std::min(m_graphicsPlugin->GetSupportedSwapchainSampleCount(leftView),
                                                             m_graphicsPlugin->GetSupportedSwapchainSampleCount(rightView));
+                const uint32_t sharedArraySize = packedStereo ? 1 : viewCount;
 
                 // CHECK_MSG(packedWidth <= systemProperties.graphicsProperties.maxSwapchainImageWidth,
                 //           "Packed stereo swapchain width exceeds runtime maximum");
@@ -733,17 +743,18 @@ struct OpenXrProgram : IOpenXrProgram {
                 //           "Packed stereo swapchain height exceeds runtime maximum");
 
                 Log::Write(Log::Level::Info,
-                           Fmt("Creating SBS packed stereo color %s swapchain with dimensions Width=%d Height=%d SampleCount=%d",
-                               m_depthSwapchainFormat == -1 ? "" : "and depth", packedWidth, packedHeight, packedSampleCount));
+                           Fmt("Creating %s stereo color %s swapchain with dimensions Width=%d Height=%d ArraySize=%d SampleCount=%d",
+                               packedStereo ? "SBS packed" : "SinglePass texture-array", m_depthSwapchainFormat == -1 ? "" : "and depth",
+                               sharedWidth, sharedHeight, sharedArraySize, sharedSampleCount));
 
                 XrSwapchainCreateInfo swapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-                swapchainCreateInfo.arraySize = 1;
+                swapchainCreateInfo.arraySize = sharedArraySize;
                 swapchainCreateInfo.format = m_colorSwapchainFormat;
-                swapchainCreateInfo.width = packedWidth;
-                swapchainCreateInfo.height = packedHeight;
+                swapchainCreateInfo.width = sharedWidth;
+                swapchainCreateInfo.height = sharedHeight;
                 swapchainCreateInfo.mipCount = 1;
                 swapchainCreateInfo.faceCount = 1;
-                swapchainCreateInfo.sampleCount = packedSampleCount;
+                swapchainCreateInfo.sampleCount = sharedSampleCount;
                 swapchainCreateInfo.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
                 Swapchain swapchain{};
                 swapchain.width = swapchainCreateInfo.width;
@@ -756,13 +767,13 @@ struct OpenXrProgram : IOpenXrProgram {
 
                 if (m_depthSwapchainFormat != -1) {
                     XrSwapchainCreateInfo depthSwapchainCreateInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-                    depthSwapchainCreateInfo.arraySize = 1;
+                    depthSwapchainCreateInfo.arraySize = sharedArraySize;
                     depthSwapchainCreateInfo.format = m_depthSwapchainFormat;
-                    depthSwapchainCreateInfo.width = packedWidth;
-                    depthSwapchainCreateInfo.height = packedHeight;
+                    depthSwapchainCreateInfo.width = sharedWidth;
+                    depthSwapchainCreateInfo.height = sharedHeight;
                     depthSwapchainCreateInfo.mipCount = 1;
                     depthSwapchainCreateInfo.faceCount = 1;
-                    depthSwapchainCreateInfo.sampleCount = packedSampleCount;
+                    depthSwapchainCreateInfo.sampleCount = sharedSampleCount;
                     depthSwapchainCreateInfo.usageFlags =
                         XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
                     Swapchain depthSwapchain{};
@@ -793,17 +804,17 @@ struct OpenXrProgram : IOpenXrProgram {
                     m_swapchainImages.insert(std::make_pair(swapchain.handle, std::move(swapchainImages)));
                 }
 
-                m_swapchainViews[0].colorSwapchainIndex = 0;
-                m_swapchainViews[0].depthSwapchainIndex = 0;
-                m_swapchainViews[0].colorImageRect.offset = {0, 0};
-                m_swapchainViews[0].colorImageRect.extent = {(int32_t)leftWidth, (int32_t)leftView.recommendedImageRectHeight};
-                m_swapchainViews[0].depthImageRect = m_swapchainViews[0].colorImageRect;
-
-                m_swapchainViews[1].colorSwapchainIndex = 0;
-                m_swapchainViews[1].depthSwapchainIndex = 0;
-                m_swapchainViews[1].colorImageRect.offset = {(int32_t)leftWidth, 0};
-                m_swapchainViews[1].colorImageRect.extent = {(int32_t)rightWidth, (int32_t)rightView.recommendedImageRectHeight};
-                m_swapchainViews[1].depthImageRect = m_swapchainViews[1].colorImageRect;
+                for (uint32_t i = 0; i < viewCount; ++i) {
+                    const XrViewConfigurationView& view = m_configViews[i];
+                    SwapchainViewData& viewData = m_swapchainViews[i];
+                    viewData.colorSwapchainIndex = 0;
+                    viewData.depthSwapchainIndex = 0;
+                    viewData.imageArrayIndex = packedStereo ? 0 : i;
+                    viewData.colorImageRect.offset = {packedStereo && i == Side::RIGHT ? (int32_t)leftWidth : 0, 0};
+                    viewData.colorImageRect.extent = {(int32_t)view.recommendedImageRectWidth,
+                                                      (int32_t)view.recommendedImageRectHeight};
+                    viewData.depthImageRect = viewData.colorImageRect;
+                }
             } else {
                 // Create a swapchain for each view.
                 for (uint32_t i = 0; i < viewCount; i++) {
@@ -832,6 +843,7 @@ struct OpenXrProgram : IOpenXrProgram {
 
                     m_swapchainViews[i].colorSwapchainIndex = i;
                     m_swapchainViews[i].depthSwapchainIndex = i;
+                    m_swapchainViews[i].imageArrayIndex = 0;
                     m_swapchainViews[i].colorImageRect.offset = {0, 0};
                     m_swapchainViews[i].colorImageRect.extent = {swapchain.width, swapchain.height};
                     m_swapchainViews[i].depthImageRect = m_swapchainViews[i].colorImageRect;
@@ -1291,6 +1303,7 @@ struct OpenXrProgram : IOpenXrProgram {
             projectionLayerViews[i].fov = m_views[i].fov;
             projectionLayerViews[i].subImage.swapchain = viewSwapchain.handle;
             projectionLayerViews[i].subImage.imageRect = viewSwapchainData.colorImageRect;
+            projectionLayerViews[i].subImage.imageArrayIndex = viewSwapchainData.imageArrayIndex;
 
             if (m_supportsDepthLayer) {
                 const Swapchain depthSwapchain = m_depthSwapchains[viewSwapchainData.depthSwapchainIndex];
@@ -1298,6 +1311,7 @@ struct OpenXrProgram : IOpenXrProgram {
                 depthInfos[i].type = XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR;
                 depthInfos[i].subImage.swapchain = depthSwapchain.handle;
                 depthInfos[i].subImage.imageRect = viewSwapchainData.depthImageRect;
+                depthInfos[i].subImage.imageArrayIndex = viewSwapchainData.imageArrayIndex;
                 depthInfos[i].minDepth = 0;
                 depthInfos[i].maxDepth = 1;
                 depthInfos[i].nearZ = 0.05f;

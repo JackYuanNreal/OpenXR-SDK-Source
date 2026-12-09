@@ -555,8 +555,6 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
 
     void RenderView(const XrCompositionLayerProjectionView& layerView, const XrSwapchainImageBaseHeader* swapchainImage,
                     int64_t swapchainFormat, const std::vector<Cube>& cubes, uint32_t viewIndex) override {
-        CHECK(layerView.subImage.imageArrayIndex == 0);  // Texture arrays not supported.
-
         D3D12SwapchainImageData* swapchainData;
         uint32_t imageIndex;
 
@@ -603,10 +601,12 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         if (colorTextureDesc.DepthOrArraySize > 1) {
             if (colorTextureDesc.SampleDesc.Count > 1) {
                 renderTargetViewDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY;
-                renderTargetViewDesc.Texture2DMSArray.ArraySize = colorTextureDesc.DepthOrArraySize;
+                renderTargetViewDesc.Texture2DMSArray.FirstArraySlice = layerView.subImage.imageArrayIndex;
+                renderTargetViewDesc.Texture2DMSArray.ArraySize = 1;
             } else {
                 renderTargetViewDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-                renderTargetViewDesc.Texture2DArray.ArraySize = colorTextureDesc.DepthOrArraySize;
+                renderTargetViewDesc.Texture2DArray.FirstArraySlice = layerView.subImage.imageArrayIndex;
+                renderTargetViewDesc.Texture2DArray.ArraySize = 1;
             }
         } else {
             if (colorTextureDesc.SampleDesc.Count > 1) {
@@ -625,10 +625,12 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         if (depthStencilTextureDesc.DepthOrArraySize > 1) {
             if (depthStencilTextureDesc.SampleDesc.Count > 1) {
                 depthStencilViewDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY;
-                depthStencilViewDesc.Texture2DMSArray.ArraySize = colorTextureDesc.DepthOrArraySize;
+                depthStencilViewDesc.Texture2DMSArray.FirstArraySlice = layerView.subImage.imageArrayIndex;
+                depthStencilViewDesc.Texture2DMSArray.ArraySize = 1;
             } else {
                 depthStencilViewDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
-                depthStencilViewDesc.Texture2DArray.ArraySize = colorTextureDesc.DepthOrArraySize;
+                depthStencilViewDesc.Texture2DArray.FirstArraySlice = layerView.subImage.imageArrayIndex;
+                depthStencilViewDesc.Texture2DArray.ArraySize = 1;
             }
         } else {
             if (depthStencilTextureDesc.SampleDesc.Count > 1) {
@@ -646,10 +648,9 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         const float debugClearColorRight[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // Blue
         const float* clearColor = (viewIndex == 0) ? debugClearColorLeft : debugClearColorRight;
 
-        // Clear swapchain and depth buffer only for the first packed stereo eye.
-        // In packed stereo mode, both eyes share the same texture, so clearing on the second
-        // eye would wipe out the first eye's rendering.
-        if (layerView.subImage.imageRect.offset.x == 0) {
+        const bool clearRenderTarget = m_stereoSwapchainMode != StereoSwapchainMode::Packed ||
+                                       layerView.subImage.imageRect.offset.x == 0;
+        if (clearRenderTarget) {
             cmdList->ClearRenderTargetView(renderTargetView, clearColor, 0, nullptr);
             cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         }
@@ -661,10 +662,8 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         (void)cubes;
         (void)layerView;
 #else
-        // Clear swapchain and depth buffer only for the first packed stereo eye.
-        // In packed stereo mode, both eyes share the same texture, so clearing on the second
-        // eye would wipe out the first eye's rendering.
-        const bool clearRenderTarget = layerView.subImage.imageRect.offset.x == 0;
+        const bool clearRenderTarget = m_stereoSwapchainMode != StereoSwapchainMode::Packed ||
+                                       layerView.subImage.imageRect.offset.x == 0;
         if (clearRenderTarget) {
             cmdList->ClearRenderTargetView(renderTargetView, static_cast<const FLOAT*>(m_clearColor.data()), 0, nullptr);
             cmdList->ClearDepthStencilView(depthStencilView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
@@ -759,7 +758,8 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
         CpuWaitForFence(m_fenceValue);
     }
 
-    bool UsePackedStereoSwapchain() const override { return true; }
+    StereoSwapchainMode GetStereoSwapchainMode() const override { return m_stereoSwapchainMode; }
+    void SetStereoSwapchainMode(StereoSwapchainMode mode) override { m_stereoSwapchainMode = mode; }
     
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 
@@ -782,6 +782,7 @@ struct D3D12GraphicsPlugin : public IGraphicsPlugin {
     ComPtr<ID3D12DescriptorHeap> m_rtvHeap;
     ComPtr<ID3D12DescriptorHeap> m_dsvHeap;
     std::array<float, 4> m_clearColor;
+    StereoSwapchainMode m_stereoSwapchainMode{StereoSwapchainMode::Packed};
 };
 }  // namespace
 

@@ -13,6 +13,12 @@ struct Cube {
     XrVector3f Scale;
 };
 
+enum class StereoSwapchainMode {
+    Separate,
+    Packed,
+    SinglePass,
+};
+
 // Wraps a graphics API so the main openxr program can be graphics API-independent.
 struct IGraphicsPlugin {
     virtual ~IGraphicsPlugin() = default;
@@ -63,8 +69,9 @@ struct IGraphicsPlugin {
         return view.recommendedSwapchainSampleCount;
     }
 
-    // Returns true when this graphics plugin wants stereo views packed into a single shared SBS swapchain.
-    virtual bool UsePackedStereoSwapchain() const { return false; }
+    // Selects how stereo views are stored in swapchains.
+    virtual StereoSwapchainMode GetStereoSwapchainMode() const { return StereoSwapchainMode::Separate; }
+    virtual void SetStereoSwapchainMode(StereoSwapchainMode /*mode*/) {}
 
     // ClearColor depends on the environment (blend mode). We will set this after initialization
     // based on the blend mode selected / available.

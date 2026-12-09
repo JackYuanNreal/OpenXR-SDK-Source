@@ -131,8 +131,8 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
             {
                 DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
                 DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
+                // DXGI_FORMAT_R8G8B8A8_UNORM,
+                // DXGI_FORMAT_B8G8R8A8_UNORM,
             });
     }
 
@@ -279,8 +279,6 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
 
     void RenderView(const XrCompositionLayerProjectionView& layerView, const XrSwapchainImageBaseHeader* swapchainImage,
                     int64_t /* swapchainFormat */, const std::vector<Cube>& cubes, uint32_t /* viewIndex */) override {
-        CHECK(layerView.subImage.imageArrayIndex == 0);  // Texture arrays not supported.
-
         D3D11SwapchainImageData* swapchainData;
         uint32_t imageIndex;
 
@@ -298,7 +296,8 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
         ComPtr<ID3D11DepthStencilView> depthStencilView =
             CreateDepthStencilView(*swapchainData, imageIndex, layerView.subImage.imageArrayIndex);
 
-        const bool clearRenderTarget = layerView.subImage.imageRect.offset.x == 0;
+        const bool clearRenderTarget = m_stereoSwapchainMode != StereoSwapchainMode::Packed ||
+                                       layerView.subImage.imageRect.offset.x == 0;
         if (clearRenderTarget) {
             // Clear swapchain and depth buffer only for the first packed stereo eye.
 
@@ -370,7 +369,8 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
 
     uint32_t GetSupportedSwapchainSampleCount(const XrViewConfigurationView&) override { return 1; }
 
-    bool UsePackedStereoSwapchain() const override { return true; }
+    StereoSwapchainMode GetStereoSwapchainMode() const override { return m_stereoSwapchainMode; }
+    void SetStereoSwapchainMode(StereoSwapchainMode mode) override { m_stereoSwapchainMode = mode; }
 
     void SetClearColor(const std::array<float, 4> clearColor) override { m_clearColor = clearColor; }
 
@@ -390,6 +390,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
     ComPtr<ID3D11Buffer> m_cubeIndexBuffer;
     std::array<float, 4> m_clearColor;
     uint32_t m_frozenFrameCount{0};
+    StereoSwapchainMode m_stereoSwapchainMode{StereoSwapchainMode::Packed};
 };
 }  // namespace
 

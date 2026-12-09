@@ -6,7 +6,8 @@ build构建：
 
 运行HelloXR：
   cd build\win64\src\tests\hello_xr\Debug
-  .\hello_xr.exe -g D3D11 --verbose >log1.txt
+  .\hello_xr.exe -g D3D11 --verbose >log1.txt    // stereo mode 
+  .\hello_xr.exe --viewconfig mono -g D3D11 --verbose >log1.txt  // mono mode
 
 开启OpenXR调试日志：
   PowerShell:
